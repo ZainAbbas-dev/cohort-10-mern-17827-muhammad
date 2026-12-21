@@ -1,5 +1,7 @@
 # Notes App
 
+Cohort 10 MERN (Node.js and React) assignment for Muhammad Zain Abbas.
+
 Notes App is a private notebook built with React, Node.js, and MySQL. Sign up, log in, create or edit a formatted note, and delete it from your dashboard. Open Profile to view or edit your name and email or log out. Changing your email requires your current password and invalidates links sent to the old email.
 
 ## Stack
@@ -36,6 +38,8 @@ Open [http://localhost:5173](http://localhost:5173) for development. Vite proxie
 | `LOG_LEVEL` | Pino level. Defaults to `info`. |
 | `TEST_DATABASE_URL` | Connection URL for a dedicated MySQL test database. |
 | `APP_ORIGIN` | Public origin used in password reset links. Defaults to the Railway public domain when available. |
+| `BREVO_API_KEY` | Server-side Brevo API key for sending password reset emails. |
+| `BREVO_SENDER_EMAIL` | Email address verified as a sender in Brevo. |
 | `RESEND_API_KEY` | Server-side Resend sending key for password reset emails. |
 | `RESET_EMAIL_FROM` | Address on a domain verified with Resend, such as `Notes App <notes@example.com>`. |
 
@@ -90,4 +94,8 @@ Verify deployment by opening the public domain, signing up, saving a formatted n
 
 ### Password reset email
 
-Set `RESEND_API_KEY` and `RESET_EMAIL_FROM` on the Railway web service to enable email delivery. The sender needs a [verified domain in Resend](https://resend.com/docs/dashboard/domains/introduction). For a custom public domain or local development, set `APP_ORIGIN` to the exact origin that should appear in reset links.
+Set `BREVO_API_KEY` and `BREVO_SENDER_EMAIL` on the Railway web service to use Brevo. [Verify the sender email in Brevo](https://help.brevo.com/hc/en-us/articles/208836149-Create-a-new-sender-From-name-and-From-email). Brevo can substitute its sending domain for free email providers such as Gmail. [Brevo sender address requirements](https://help.brevo.com/hc/en-us/articles/14925263522578-Comply-with-Gmail-Yahoo-and-Microsoft-s-requirements-for-email-senders)
+
+To use Resend, set `RESEND_API_KEY` and `RESET_EMAIL_FROM` with a [verified sending domain](https://resend.com/docs/dashboard/domains/introduction). When both providers are configured, the app uses Brevo. For a custom public domain or local development, set `APP_ORIGIN` to the exact origin that should appear in reset links.
+
+To verify delivery, register a test account with an inbox you control. Request the reset link from the login screen, open the received link, set a new password, and log in with it.

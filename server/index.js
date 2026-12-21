@@ -20,6 +20,10 @@ try {
   const sendPasswordReset = createResetMailer({
     apiKey: process.env.RESEND_API_KEY,
     from: process.env.RESET_EMAIL_FROM,
+    brevo: {
+      apiKey: process.env.BREVO_API_KEY,
+      senderEmail: process.env.BREVO_SENDER_EMAIL,
+    },
     origin: process.env.APP_ORIGIN ?? (railwayDomain ? 'https://' + railwayDomain : undefined),
     production,
   });
