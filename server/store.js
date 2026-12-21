@@ -24,6 +24,11 @@ export async function migrate(pool) {
   }
 }
 
+async function lockUser(connection, userId) {
+  const [users] = await connection.execute('SELECT password_hash AS passwordHash FROM users WHERE id = ? FOR UPDATE', [userId]);
+  return users[0] ?? null;
+}
+
 export function createStore(pool) {
   async function rows(sql, params) {
     const [result] = await pool.execute(sql, params);
@@ -34,6 +39,21 @@ export function createStore(pool) {
     return (await rows(sql, params))[0] ?? null;
   }
 
+  async function transaction(work) {
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const result = await work(connection);
+      await connection.commit();
+      return result;
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
   return {
     health: () => rows('SELECT 1'),
     async createUser(name, email, passwordHash) {
@@ -41,9 +61,45 @@ export function createStore(pool) {
       return { id: result.insertId, name, email };
     },
     findCredentials: (email) => one('SELECT id, name, email, password_hash AS passwordHash FROM users WHERE email = ?', [email]),
-    async createSession(tokenHash, userId, expiresAt) {
+    async createSession(tokenHash, userId, expiresAt, passwordHash) {
       await rows('DELETE FROM sessions WHERE expires_at <= UTC_TIMESTAMP(3)');
-      await rows('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)', [tokenHash, userId, expiresAt]);
+      const insert = 'INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)';
+      if (passwordHash === undefined) {
+        await rows(insert, [tokenHash, userId, expiresAt]);
+        return true;
+      }
+      return transaction(async (connection) => {
+        if ((await lockUser(connection, userId))?.passwordHash !== passwordHash) return false;
+        await connection.execute(insert, [tokenHash, userId, expiresAt]);
+        return true;
+      });
+    },
+    savePasswordReset(userId, tokenHash, expiresAt) {
+      return transaction(async (connection) => {
+        if (!await lockUser(connection, userId)) return false;
+        const [recent] = await connection.execute(
+          'SELECT user_id FROM password_resets WHERE user_id = ? AND requested_at > UTC_TIMESTAMP(3) - INTERVAL 1 MINUTE',
+          [userId],
+        );
+        if (recent.length) return false;
+        await connection.execute('REPLACE INTO password_resets (user_id, token_hash, expires_at) VALUES (?, ?, ?)', [userId, tokenHash, expiresAt]);
+        return true;
+      });
+    },
+    async applyPasswordReset(tokenHash, passwordHash) {
+      const reset = await one('SELECT user_id AS userId FROM password_resets WHERE token_hash = ? AND expires_at > UTC_TIMESTAMP(3)', [tokenHash]);
+      if (!reset) return false;
+      return transaction(async (connection) => {
+        if (!await lockUser(connection, reset.userId)) return false;
+        const [deleted] = await connection.execute(
+          'DELETE FROM password_resets WHERE user_id = ? AND token_hash = ? AND expires_at > UTC_TIMESTAMP(3)',
+          [reset.userId, tokenHash],
+        );
+        if (!deleted.affectedRows) return false;
+        await connection.execute('UPDATE users SET password_hash = ? WHERE id = ?', [passwordHash, reset.userId]);
+        await connection.execute('DELETE FROM sessions WHERE user_id = ?', [reset.userId]);
+        return true;
+      });
     },
     findSession: (tokenHash) => one(
       'SELECT u.id, u.name, u.email FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > UTC_TIMESTAMP(3)',

@@ -14,10 +14,90 @@ function Brand() {
   );
 }
 
-function AuthScreen({ onAuthenticated }) {
+function AuthLayout({ title, description, children }) {
+  return (
+    <main className="auth">
+      <section className="auth-art">
+        <Brand />
+        <div className="artwork" aria-hidden="true">
+          <div className="orbit outer" /><div className="orbit inner" />
+          <div className="notebook-cover"><BookOpen size={73} strokeWidth={1.1} /></div>
+        </div>
+        <div className="auth-caption"><p>Your private notebook</p></div>
+      </section>
+      <section className="auth-pane" aria-labelledby="auth-heading">
+        <div className="auth-form-wrap">
+          <div className="mobile-brand"><Brand /></div>
+          <h1 id="auth-heading">{title}</h1>
+          <p>{description}</p>
+          {children}
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function PasswordRecovery({ token, onBack }) {
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const resetting = token !== undefined;
+  const action = resetting ? 'Save new password' : 'Send reset link';
+
+  async function submit(event) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    setError('');
+    if (resetting && fields.get('password') !== fields.get('confirmPassword')) {
+      setError('The passwords do not match.');
+      return;
+    }
+    setBusy(true);
+    try {
+      if (resetting) {
+        await api.resetPassword(token, fields.get('password'));
+        onBack(true);
+      } else {
+        const { message } = await api.forgotPassword(fields.get('email'));
+        setNotice(message);
+      }
+    } catch (error_) {
+      setError(error_.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <AuthLayout title={resetting ? 'Set a new password' : 'Reset your password'}
+      description={resetting ? 'Choose a new password for your Notes App account.' : 'Enter your email to request a password reset link.'}>
+      {notice ? <output className="auth-notice">{notice}</output> : (
+        <form onSubmit={submit}>
+          {resetting ? (
+            <>
+              <label>New password<input name="password" type="password" required minLength={8} maxLength={128} autoComplete="new-password" placeholder="At least 8 characters" /></label>
+              <label>Confirm new password<input name="confirmPassword" type="password" required minLength={8} maxLength={128} autoComplete="new-password" /></label>
+            </>
+          ) : (
+            <label>Email<input name="email" type="email" required maxLength={254} autoComplete="email" placeholder="you@example.com" /></label>
+          )}
+          {error && <p className="error" role="alert">{error}</p>}
+          <button className="button primary auth-submit" type="submit" disabled={busy}>
+            {busy ? 'Please wait…' : action} <ArrowRight size={17} aria-hidden="true" />
+          </button>
+        </form>
+      )}
+      <p className="auth-switch"><button type="button" className="text-button" disabled={busy} onClick={() => onBack(false)}>Back to log in</button></p>
+    </AuthLayout>
+  );
+}
+
+function AuthScreen({ onAuthenticated, notice }) {
   const [signUp, setSignUp] = useState(false);
+  const [forgot, setForgot] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const action = signUp ? 'Sign up' : 'Log in';
 
   async function submit(event) {
     event.preventDefault();
@@ -34,39 +114,29 @@ function AuthScreen({ onAuthenticated }) {
     }
   }
 
+  if (forgot) return <PasswordRecovery onBack={() => setForgot(false)} />;
+
   return (
-    <main className="auth">
-      <section className="auth-art">
-        <Brand />
-        <div className="artwork" aria-hidden="true">
-          <div className="orbit outer" /><div className="orbit inner" />
-          <div className="notebook-cover"><BookOpen size={73} strokeWidth={1.1} /></div>
-        </div>
-        <div className="auth-caption"><p>Your private notebook</p></div>
-      </section>
-      <section className="auth-pane" aria-labelledby="auth-heading">
-        <div className="auth-form-wrap">
-          <div className="mobile-brand"><Brand /></div>
-          <h1 id="auth-heading">{signUp ? 'Create your account' : 'Welcome back'}</h1>
-          <p>{signUp ? 'Create an account to keep your notes private.' : 'Sign in to access your notes.'}</p>
-          <form key={signUp ? 'signup' : 'login'} onSubmit={submit}>
-            {signUp && <label>Name<input name="name" autoComplete="name" required maxLength={80} placeholder="Your name" /></label>}
-            <label>Email<input name="email" type="email" autoComplete="email" required maxLength={254} placeholder="you@example.com" /></label>
-            <label>Password<input name="password" type="password" autoComplete={signUp ? 'new-password' : 'current-password'} required minLength={signUp ? 8 : undefined} maxLength={128} placeholder={signUp ? 'At least 8 characters' : 'Your password'} /></label>
-            {error && <p className="error" role="alert">{error}</p>}
-            <button className="button primary auth-submit" disabled={busy} type="submit">
-              {busy ? 'Please wait…' : signUp ? 'Sign up' : 'Log in'} <ArrowRight size={17} aria-hidden="true" />
-            </button>
-          </form>
-          <p className="auth-switch">
-            {signUp ? 'Already have an account?' : 'Need an account?'}{' '}
-            <button type="button" className="text-button" disabled={busy} onClick={() => { setSignUp(!signUp); setError(''); }}>
-              {signUp ? 'Log in' : 'Sign up'}
-            </button>
-          </p>
-        </div>
-      </section>
-    </main>
+    <AuthLayout title={signUp ? 'Create your account' : 'Welcome back'}
+      description={signUp ? 'Create an account to keep your notes private.' : 'Sign in to access your notes.'}>
+      {!signUp && notice && <output className="auth-notice">{notice}</output>}
+      <form key={signUp ? 'signup' : 'login'} onSubmit={submit}>
+        {signUp && <label>Name<input name="name" autoComplete="name" required maxLength={80} placeholder="Your name" /></label>}
+        <label>Email<input name="email" type="email" autoComplete="email" required maxLength={254} placeholder="you@example.com" /></label>
+        <label>Password<input name="password" type="password" autoComplete={signUp ? 'new-password' : 'current-password'} required minLength={signUp ? 8 : undefined} maxLength={128} placeholder={signUp ? 'At least 8 characters' : 'Your password'} /></label>
+        {!signUp && <button type="button" className="text-button forgot-link" disabled={busy} onClick={() => { setError(''); setForgot(true); }}>Forgot password?</button>}
+        {error && <p className="error" role="alert">{error}</p>}
+        <button className="button primary auth-submit" disabled={busy} type="submit">
+          {busy ? 'Please wait…' : action} <ArrowRight size={17} aria-hidden="true" />
+        </button>
+      </form>
+      <p className="auth-switch">
+        {signUp ? 'Already have an account?' : 'Need an account?'}{' '}
+        <button type="button" className="text-button" disabled={busy} onClick={() => { setSignUp(!signUp); setError(''); }}>
+          {signUp ? 'Log in' : 'Sign up'}
+        </button>
+      </p>
+    </AuthLayout>
   );
 }
 
@@ -245,13 +315,28 @@ function Dashboard({ user, onSignOut }) {
     </div>
   );
 }
+function readResetToken() {
+  return new URLSearchParams(window.location.hash.slice(1)).get('reset');
+}
+
 export function App() {
+  const [resetToken, setResetToken] = useState(readResetToken);
   const [user, setUser] = useState(undefined);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [retry, setRetry] = useState(0);
   const onSignOut = useCallback(() => setUser(null), []);
 
   useEffect(() => {
+    function followResetLink() {
+      setResetToken(readResetToken());
+    }
+    window.addEventListener('hashchange', followResetLink);
+    return () => window.removeEventListener('hashchange', followResetLink);
+  }, []);
+
+  useEffect(() => {
+    if (resetToken !== null) return;
     let active = true;
     api.me().then(({ user }) => {
       if (active) setUser(user);
@@ -261,7 +346,18 @@ export function App() {
       else setError(failure.message);
     });
     return () => { active = false; };
-  }, [retry]);
+  }, [retry, resetToken]);
+
+  function leaveReset(completed) {
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    if (completed) {
+      setNotice('Password updated. Log in with your new password.');
+      setUser(null);
+    }
+    setResetToken(null);
+  }
+
+  if (resetToken !== null) return <PasswordRecovery key={resetToken} token={resetToken} onBack={leaveReset} />;
 
   if (user === undefined) {
     return (
@@ -272,5 +368,5 @@ export function App() {
       </main>
     );
   }
-  return user ? <Dashboard user={user} onSignOut={onSignOut} /> : <AuthScreen onAuthenticated={setUser} />;
+  return user ? <Dashboard user={user} onSignOut={onSignOut} /> : <AuthScreen notice={notice} onAuthenticated={(account) => { setNotice(''); setUser(account); }} />;
 }

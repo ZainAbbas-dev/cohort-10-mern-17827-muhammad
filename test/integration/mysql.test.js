@@ -74,4 +74,46 @@ describe('Real MySQL HTTP integration', function () {
     await store.createSession(hashToken(token), user.id, new Date(Date.now() - 10_000));
     await request(app).get('/api/auth/me').set('Cookie', 'notes_app_session=' + token).expect(401);
   });
+
+  it('sends a one-time reset, replaces the password and revokes existing sessions', async () => {
+    const owner = await register();
+    const { email, password } = owner.credentials;
+    const credentials = await store.findCredentials(email);
+    const other = request.agent(app);
+    await other.post('/api/auth/login').set(headers).send(owner.credentials).expect(200);
+    let captureLink;
+    const sent = new Promise((resolve) => { captureLink = resolve; });
+    const resetApp = createApp({ store, logger: pino({ level: 'silent' }), sendPasswordReset: captureLinkEmail });
+
+    function captureLinkEmail(recipient, token) {
+      captureLink({ recipient, token });
+    }
+
+    const unknown = await request(resetApp).post('/api/auth/forgot-password').set(headers)
+      .send({ email: randomUUID() + '@example.test' }).expect(202);
+    await request(resetApp).post('/api/auth/forgot-password').set(headers).send({ email }).expect(202, unknown.body);
+    const { recipient, token } = await sent;
+    expect(recipient).to.equal(email);
+    const [stored] = await pool.execute('SELECT token_hash FROM password_resets WHERE user_id = ?', [owner.user.id]);
+    expect(stored[0].token_hash).to.equal(hashToken(token)).and.not.equal(token);
+    const requestReset = (newPassword) => request(resetApp).post('/api/auth/reset-password').set(headers).send({ token, password: newPassword });
+    const attempts = await Promise.all([requestReset('first new password'), requestReset('second new password')]);
+    expect(attempts.map(({ status }) => status).sort()).to.deep.equal([204, 400]);
+    const newPassword = attempts[0].status === 204 ? 'first new password' : 'second new password';
+    await owner.agent.get('/api/auth/me').expect(401);
+    await other.get('/api/auth/me').expect(401);
+    await owner.agent.post('/api/auth/login').set(headers).send({ email, password }).expect(401);
+    await owner.agent.post('/api/auth/login').set(headers).send({ email, password: newPassword }).expect(200);
+    expect(await store.createSession(hashToken(randomUUID()), owner.user.id, new Date(Date.now() + 60_000), credentials.passwordHash)).to.equal(false);
+    await requestReset('third new password').expect(400);
+  });
+
+  it('rejects expired reset tokens', async () => {
+    const { user } = await register();
+    const token = 'b'.repeat(64);
+    expect(await store.savePasswordReset(user.id, hashToken(token), new Date(Date.now() - 30_000))).to.equal(true);
+    expect(await store.savePasswordReset(user.id, hashToken('c'.repeat(64)), new Date(Date.now() + 60_000))).to.equal(false);
+    await request(app).post('/api/auth/reset-password').set(headers)
+      .send({ token, password: 'a new password' }).expect(400);
+  });
 });

@@ -78,6 +78,8 @@ input { border: 1px solid var(--control-line); border-radius: 9px; background: v
 input::placeholder { color: var(--muted); }
 .auth-submit { justify-content: space-between; margin-top: 3px; }
 .auth-form-wrap .auth-switch { margin-top: 18px; }
+.auth-notice { display: block; margin-top: 18px; padding: 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--blue-soft); color: var(--blue-hover); }
+.forgot-link { justify-self: end; margin-top: -10px; }
 .mobile-brand { display: none; }
 .loading { display: grid; place-content: center; justify-items: center; gap: 20px; min-height: 100svh; padding: 22px; }
 

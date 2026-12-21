@@ -5,10 +5,15 @@ import { z } from 'zod';
 
 const derive = promisify(scrypt);
 const sessionLifetime = 7 * 24 * 60 * 60 * 1000;
+export const resetLifetimeMinutes = 30;
+const emailField = z.string().trim().max(254).pipe(z.email()).transform((email) => email.toLowerCase());
+const passwordField = z.string().min(8, 'Use at least 8 characters for your password.').max(128);
 const credentialsSchema = z.object({
-  email: z.string().trim().max(254).pipe(z.email()).transform((email) => email.toLowerCase()),
-  password: z.string().min(8, 'Use at least 8 characters for your password.').max(128),
+  email: emailField,
+  password: passwordField,
 });
+export const resetRequestSchema = z.object({ email: emailField });
+const passwordResetSchema = z.object({ token: z.string().regex(/^[a-f0-9]{64}$/, 'This reset link is invalid.'), password: passwordField });
 const signUpSchema = credentialsSchema.extend({ name: z.string().trim().min(1, 'Enter your name.').max(80) });
 const noteSchema = z.object({
   title: z.string().trim().min(1, 'Enter a note title.').max(120),
@@ -55,12 +60,27 @@ export function createAuthService(store) {
       const user = await store.findCredentials(email);
       const valid = await verifyPassword(password, user?.passwordHash ?? dummySecret);
       if (!user || !valid) throw new HttpError(401, 'Email or password is incorrect.');
-      return { id: user.id, name: user.name, email: user.email };
+      return { user: { id: user.id, name: user.name, email: user.email }, passwordHash: user.passwordHash };
     },
-    async startSession(userId) {
+    async startSession(userId, passwordHash) {
       const token = randomBytes(32).toString('hex');
-      await store.createSession(hashToken(token), userId, new Date(Date.now() + sessionLifetime));
+      const created = await store.createSession(hashToken(token), userId, new Date(Date.now() + sessionLifetime), passwordHash);
+      if (created === false) throw new HttpError(401, 'Your password changed. Sign in with your new password.');
       return { token, maxAge: sessionLifetime };
+    },
+    async requestPasswordReset(email, sendPasswordReset) {
+      const user = await store.findCredentials(email);
+      if (!user) return;
+      const token = randomBytes(32).toString('hex');
+      const expiresAt = new Date(Date.now() + resetLifetimeMinutes * 60 * 1000);
+      if (await store.savePasswordReset(user.id, hashToken(token), expiresAt)) {
+        await sendPasswordReset(user.email, token);
+      }
+    },
+    async resetPassword(body) {
+      const { token, password } = passwordResetSchema.parse(body);
+      const updated = await store.applyPasswordReset(hashToken(token), await hashPassword(password));
+      if (!updated) throw new HttpError(400, 'This reset link is invalid, expired, or already used. Request a new one.');
     },
     findSession: (token) => store.findSession(hashToken(token)),
     endSession: (token) => store.deleteSession(hashToken(token)),

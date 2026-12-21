@@ -35,6 +35,9 @@ Open [http://localhost:5173](http://localhost:5173) for development. Vite proxie
 | `TRUST_PROXY_HOPS` | Number of trusted reverse proxy hops. Defaults to 0 for a direct local connection. |
 | `LOG_LEVEL` | Pino level. Defaults to `info`. |
 | `TEST_DATABASE_URL` | Connection URL for a dedicated MySQL test database. |
+| `APP_ORIGIN` | Public origin used in password reset links. Defaults to the Railway public domain when available. |
+| `RESEND_API_KEY` | Server-side Resend sending key for password reset emails. |
+| `RESET_EMAIL_FROM` | Address on a domain verified with Resend, such as `Notes App <notes@example.com>`. |
 
 ## API and storage
 
@@ -45,6 +48,8 @@ JSON mutation requests include the `X-Notes-Client: web` header. Authentication 
 | GET | `/api/health` | Check the application and its database connection |
 | POST | `/api/auth/signup` | Register and start a session using `name`, `email`, and `password` |
 | POST | `/api/auth/login` | Start a session using `email` and `password` |
+| POST | `/api/auth/forgot-password` | Request a reset link by email. The response is the same for registered and unregistered addresses. |
+| POST | `/api/auth/reset-password` | Set a new password using a valid reset token and sign out existing sessions. |
 | GET | `/api/auth/me` | Return the signed-in profile |
 | POST | `/api/auth/logout` | End the current session |
 | GET | `/api/notes` | List the current user's notes |
@@ -53,7 +58,7 @@ JSON mutation requests include the `X-Notes-Client: web` header. Authentication 
 | PUT | `/api/notes/:id` | Replace an owned note's title and content |
 | DELETE | `/api/notes/:id` | Delete an owned note |
 
-The schema in `server/schema.sql` defines `users`, `sessions`, and `notes`. Pino writes JSON logs to standard output. Request logs include request ID, method, path, status, and response time. Activity logs include signup, login, logout, and note changes. Error logs record exception categories and request context. Passwords, cookies, and note bodies stay out of the logs.
+The schema in `server/schema.sql` defines `users`, `sessions`, `notes`, and `password_resets`. Reset tokens are stored as hashes, expire after 30 minutes, and can be used once. Pino writes JSON logs to standard output. Request logs include request ID, method, path, status, and response time. Activity logs include signup, login, logout, password resets, and note changes. Error logs record exception categories and request context. Passwords, cookies, reset tokens, and note bodies stay out of the logs.
 
 ## Tests and code quality
 
@@ -72,7 +77,7 @@ npm run build
 
 Create a SonarQube project with key `notes-app`. In **Quality Profiles**, use **Sonar way** or **Sonar way comprehensive**, depending on your server version, for JavaScript/TypeScript and CSS. The JavaScript profile includes rules for cognitive complexity and unsafe code patterns. To customize rules, extend Sonar way and assign the derived profile to this project. Scanner settings set the source and test paths, import both LCOV reports, and wait for the quality gate.
 
-After generating coverage with `npm test`, set `SONAR_HOST_URL` and `SONAR_TOKEN` in your environment and run `npx --yes @sonar/scan@5.1.0`. For a SonarQube server reachable from GitHub Actions, set repository variable `SONAR_HOST_URL` and secret `SONAR_TOKEN` to enable scans on `main`.
+After generating coverage with `npm test` and `npm run test:mysql`, set `SONAR_HOST_URL` and `SONAR_TOKEN` in your environment and run `npx --yes @sonar/scan@5.1.0`. For a SonarQube server reachable from GitHub Actions, set repository variable `SONAR_HOST_URL` and secret `SONAR_TOKEN` to enable scans on `main`.
 
 ## Deployment
 
@@ -81,3 +86,7 @@ After generating coverage with `npm test`, set `SONAR_HOST_URL` and `SONAR_TOKEN
 The Dockerfile builds React and serves it from Express alongside the API. Deploy the repository to Railway with a managed MySQL service in the same project. Set `DATABASE_URL` to the MySQL service's private URL, such as `${{MySQL.MYSQL_URL}}` if that service is named `MySQL`. Append `?allowPublicKeyRetrieval=true` to that private MySQL URL so the driver can complete MySQL authentication on the private network. Set `TRUST_PROXY_HOPS=1` for Railway's HTTP ingress and use the HTTPS public domain for the web service. Railway reads `railway.toml` and checks `/api/health` before routing traffic.
 
 Verify deployment by opening the public domain, signing up, saving a formatted note, and confirming that it persists after refreshing.
+
+### Password reset email
+
+Set `RESEND_API_KEY` and `RESET_EMAIL_FROM` on the Railway web service to enable email delivery. The sender needs a [verified domain in Resend](https://resend.com/docs/dashboard/domains/introduction). For a custom public domain or local development, set `APP_ORIGIN` to the exact origin that should appear in reset links.

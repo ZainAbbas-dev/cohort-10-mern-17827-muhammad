@@ -7,12 +7,12 @@ import { pinoHttp } from 'pino-http';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { ZodError } from 'zod';
-import { createAuthService, HttpError, noteId, readNote } from './services.js';
+import { createAuthService, HttpError, noteId, readNote, resetRequestSchema } from './services.js';
 
 const cookieName = 'notes_app_session';
 const safeMethods = new Set(['GET', 'HEAD', 'OPTIONS']);
 
-export function createApp({ store, logger = pino(), production = false, trustProxy = 0, assets }) {
+export function createApp({ store, logger = pino(), production = false, trustProxy = 0, assets, sendPasswordReset }) {
   const app = express();
   const auth = createAuthService(store);
   const cookie = { httpOnly: true, sameSite: 'lax', secure: production, path: '/' };
@@ -57,8 +57,16 @@ export function createApp({ store, logger = pino(), production = false, trustPro
     message: { error: 'Too many attempts. Try again in a few minutes.' },
   });
 
-  async function setSession(req, res, user, event) {
-    const { token, maxAge } = await auth.startSession(user.id);
+  const resetLimit = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 12,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { error: 'Too many password reset attempts. Try again in a few minutes.' },
+  });
+
+  async function setSession(req, res, user, event, passwordHash) {
+    const { token, maxAge } = await auth.startSession(user.id, passwordHash);
     res.cookie(cookieName, token, { ...cookie, maxAge });
     req.log.info({ event, userId: user.id }, 'Authentication succeeded');
   }
@@ -80,9 +88,23 @@ export function createApp({ store, logger = pino(), production = false, trustPro
     res.status(201).json({ user });
   });
   app.post('/api/auth/login', authLimit, async (req, res) => {
-    const user = await auth.login(req.body);
-    await setSession(req, res, user, 'user.login');
+    const { user, passwordHash } = await auth.login(req.body);
+    await setSession(req, res, user, 'user.login', passwordHash);
     res.json({ user });
+  });
+  app.post('/api/auth/forgot-password', resetLimit, (req, res) => {
+    const { email } = resetRequestSchema.parse(req.body);
+    if (!sendPasswordReset) throw new HttpError(503, 'Password reset email is temporarily unavailable.');
+    res.status(202).json({ message: 'If an account exists for that email, a reset link will be sent.' });
+    void auth.requestPasswordReset(email, sendPasswordReset).catch((error) => {
+      req.log.error({ event: 'user.password_reset_delivery_failed', errorType: error.name }, 'Could not send password reset email');
+    });
+  });
+  app.post('/api/auth/reset-password', resetLimit, async (req, res) => {
+    await auth.resetPassword(req.body);
+    res.clearCookie(cookieName, cookie);
+    req.log.info({ event: 'user.password_reset' }, 'Password reset completed');
+    res.sendStatus(204);
   });
   app.get('/api/auth/me', requireUser, (req, res) => res.json({ user: req.user }));
   app.post('/api/auth/logout', requireUser, async (req, res) => {

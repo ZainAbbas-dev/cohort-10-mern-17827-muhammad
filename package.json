@@ -15,7 +15,7 @@
     "test": "npm run test:backend && npm run test:frontend",
     "test:backend": "c8 --reporter=text --reporter=lcov --reports-dir=coverage/backend mocha \"test/backend/*.test.js\"",
     "test:frontend": "jest --ci --coverage",
-    "test:mysql": "mocha test/integration/mysql.test.js"
+    "test:mysql": "c8 --reporter=lcov --reports-dir=coverage/mysql mocha test/integration/mysql.test.js"
   },
   "dependencies": {
     "@tiptap/pm": "^3.0.0",

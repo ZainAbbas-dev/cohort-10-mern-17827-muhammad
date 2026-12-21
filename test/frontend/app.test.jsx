@@ -20,7 +20,7 @@ beforeAll(() => {
 });
 
 beforeEach(() => { global.fetch = jest.fn(); });
-afterEach(() => { delete global.fetch; });
+afterEach(() => { delete global.fetch; window.history.replaceState(null, '', '/'); });
 
 test('signs up, displays the profile, signs out and logs back in', async () => {
   fetch.mockResolvedValueOnce(response(401, {}))
@@ -65,6 +65,43 @@ test('shows a rejected login and keeps the user on the sign-in form', async () =
   await user.click(screen.getByRole('button', { name: 'Log in' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Email or password is incorrect.');
   expect(screen.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
+});
+
+test('requests a password reset from the login screen', async () => {
+  const message = 'If an account exists for that email, a reset link will be sent.';
+  fetch.mockResolvedValueOnce(response(401, {})).mockResolvedValueOnce(response(202, { message }));
+  const user = userEvent.setup({ delay: null });
+  render(<App />);
+  await user.click(await screen.findByRole('button', { name: 'Forgot password?' }));
+  await user.type(screen.getByLabelText('Email'), profile.email);
+  await user.click(screen.getByRole('button', { name: 'Send reset link' }));
+  expect(await screen.findByRole('status')).toHaveTextContent(message);
+  expect(fetch).toHaveBeenCalledWith('/api/auth/forgot-password', expect.objectContaining({
+    method: 'POST', body: JSON.stringify({ email: profile.email }),
+  }));
+});
+
+test('sets a new password from the emailed link and returns to login', async () => {
+  const token = 'f'.repeat(64);
+  window.history.replaceState(null, '', '/#reset=' + token);
+  fetch.mockResolvedValueOnce(response(204)).mockResolvedValueOnce(response(401, {}));
+  const user = userEvent.setup({ delay: null });
+  render(<App />);
+  await user.type(screen.getByLabelText('New password', { exact: true }), 'my new password');
+  const confirmation = screen.getByLabelText('Confirm new password');
+  await user.type(confirmation, 'a different password');
+  await user.click(screen.getByRole('button', { name: 'Save new password' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('The passwords do not match.');
+  expect(fetch).not.toHaveBeenCalled();
+  await user.clear(confirmation);
+  await user.type(confirmation, 'my new password');
+  await user.click(screen.getByRole('button', { name: 'Save new password' }));
+  expect(await screen.findByText('Welcome back')).toBeVisible();
+  expect(screen.getByRole('status')).toHaveTextContent('Password updated.');
+  expect(window.location.hash).toBe('');
+  expect(fetch).toHaveBeenCalledWith('/api/auth/reset-password', expect.objectContaining({
+    method: 'POST', body: JSON.stringify({ token, password: 'my new password' }),
+  }));
 });
 
 test('creates, reopens and formats a note, cancels an edit, then deletes it', async () => {

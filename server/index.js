@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import pino from 'pino';
 import { createApp } from './app.js';
+import { createResetMailer } from './reset-mail.js';
 import { createPool, createStore, migrate } from './store.js';
 
 const logger = pino({ level: process.env.LOG_LEVEL ?? 'info' });
@@ -14,10 +15,19 @@ try {
 
   pool = createPool(process.env.DATABASE_URL);
   await migrate(pool);
+  const production = process.env.NODE_ENV === 'production';
+  const railwayDomain = process.env.RAILWAY_PUBLIC_DOMAIN;
+  const sendPasswordReset = createResetMailer({
+    apiKey: process.env.RESEND_API_KEY,
+    from: process.env.RESET_EMAIL_FROM,
+    origin: process.env.APP_ORIGIN ?? (railwayDomain ? 'https://' + railwayDomain : undefined),
+    production,
+  });
   const app = createApp({
     store: createStore(pool),
     logger,
-    production: process.env.NODE_ENV === 'production',
+    production,
+    sendPasswordReset,
     trustProxy,
     assets: fileURLToPath(new URL('../dist/', import.meta.url)),
   });
