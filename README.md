@@ -2,7 +2,9 @@
 
 Cohort 10 MERN (Node.js and React) assignment for Muhammad Zain Abbas.
 
-Notes App is a private notebook built with React, Node.js, and MySQL. Sign up, log in, create or edit a formatted note, and delete it from your dashboard. Open Profile to view or edit your name and email or log out. Changing your email requires your current password and invalidates links sent to the old email.
+Notes App is a private notebook built with React, Node.js, and MySQL. Sign up, log in, create or edit a formatted note, and delete it from your dashboard. Open Profile to view or edit your name and email or log out. Changing your email requires your current password and invalidates links sent to the old email. Use **Forgot password?** on the login screen to request a reset link by email.
+
+[Open Notes App](https://zainabbas-notes-app.up.railway.app/) · [Review the assignment submission](https://github.com/ZainAbbas-dev/cohort-10-mern-17827-muhammad/pull/1)
 
 ## Stack
 
@@ -86,15 +88,15 @@ After generating coverage with `npm test` and `npm run test:mysql`, set `SONAR_H
 
 ## Deployment
 
-[Open the live Railway deployment](https://zainabbas-notes-app.up.railway.app).
+Railway production builds the [`deployment/production` branch](https://github.com/ZainAbbas-dev/cohort-10-mern-17827-muhammad/tree/deployment/production) in this cohort repository. The assignment review uses `feature/notes-app` in PR #1. The separate deployment branch keeps the live app available if the review branch is deleted after the evaluator merges it.
 
 The Dockerfile builds React and serves it from Express alongside the API. Deploy the repository to Railway with a managed MySQL service in the same project. Set `DATABASE_URL` to the MySQL service's private URL, such as `${{MySQL.MYSQL_URL}}` if that service is named `MySQL`. Append `?allowPublicKeyRetrieval=true` to that private MySQL URL so the driver can complete MySQL authentication on the private network. Set `TRUST_PROXY_HOPS=1` for Railway's HTTP ingress and use the HTTPS public domain for the web service. Railway reads `railway.toml` and checks `/api/health` before routing traffic.
 
-Verify deployment by opening the public domain, signing up, saving a formatted note, and confirming that it persists after refreshing.
+The production smoke test verified the [health endpoint](https://zainabbas-notes-app.up.railway.app/api/health), test account registration, formatted-note persistence, and password reset through a real inbox. It also confirmed that the new password worked and that the old password, old session, and used reset link were rejected.
 
 ### Password reset email
 
-Set `BREVO_API_KEY` and `BREVO_SENDER_EMAIL` on the Railway web service to use Brevo. [Verify the sender email in Brevo](https://help.brevo.com/hc/en-us/articles/208836149-Create-a-new-sender-From-name-and-From-email). Brevo can substitute its sending domain for free email providers such as Gmail. [Brevo sender address requirements](https://help.brevo.com/hc/en-us/articles/14925263522578-Comply-with-Gmail-Yahoo-and-Microsoft-s-requirements-for-email-senders)
+The live service sends password reset emails through Brevo. For a separate deployment, set `BREVO_API_KEY` as a sealed Railway variable and set `BREVO_SENDER_EMAIL` to the address verified in your Brevo account. [Brevo sender verification](https://help.brevo.com/hc/en-us/articles/208836149-Create-a-new-sender-From-name-and-From-email)
 
 To use Resend, set `RESEND_API_KEY` and `RESET_EMAIL_FROM` with a [verified sending domain](https://resend.com/docs/dashboard/domains/introduction). When both providers are configured, the app uses Brevo. For a custom public domain or local development, set `APP_ORIGIN` to the exact origin that should appear in reset links.
 
