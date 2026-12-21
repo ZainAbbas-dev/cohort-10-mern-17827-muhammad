@@ -1,0 +1,276 @@
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { ArrowRight, ArrowUpRight, BookOpen, ChevronRight, FileText, LogOut, NotebookPen, Plus, Trash2, X } from 'lucide-react';
+import { api } from './api';
+import { Modal } from './Modal';
+
+const NoteEditor = lazy(() => import('./NoteEditor'));
+
+function Brand() {
+  return (
+    <div className="brand">
+      <span className="brand-mark"><NotebookPen size={19} aria-hidden="true" /></span>
+      <span>Notes App</span>
+    </div>
+  );
+}
+
+function AuthScreen({ onAuthenticated }) {
+  const [signUp, setSignUp] = useState(false);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event) {
+    event.preventDefault();
+    const fields = Object.fromEntries(new FormData(event.currentTarget));
+    setError('');
+    setBusy(true);
+    try {
+      const { user } = await (signUp ? api.signUp(fields) : api.login(fields));
+      onAuthenticated(user);
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="auth">
+      <section className="auth-art">
+        <Brand />
+        <div className="artwork" aria-hidden="true">
+          <div className="orbit outer" /><div className="orbit inner" />
+          <div className="notebook-cover"><BookOpen size={73} strokeWidth={1.1} /></div>
+        </div>
+        <div className="auth-caption"><p>Your private notebook</p></div>
+      </section>
+      <section className="auth-pane" aria-labelledby="auth-heading">
+        <div className="auth-form-wrap">
+          <div className="mobile-brand"><Brand /></div>
+          <h1 id="auth-heading">{signUp ? 'Create your account' : 'Welcome back'}</h1>
+          <p>{signUp ? 'Create an account to keep your notes private.' : 'Sign in to access your notes.'}</p>
+          <form key={signUp ? 'signup' : 'login'} onSubmit={submit}>
+            {signUp && <label>Name<input name="name" autoComplete="name" required maxLength={80} placeholder="Your name" /></label>}
+            <label>Email<input name="email" type="email" autoComplete="email" required maxLength={254} placeholder="you@example.com" /></label>
+            <label>Password<input name="password" type="password" autoComplete={signUp ? 'new-password' : 'current-password'} required minLength={signUp ? 8 : undefined} maxLength={128} placeholder={signUp ? 'At least 8 characters' : 'Your password'} /></label>
+            {error && <p className="error" role="alert">{error}</p>}
+            <button className="button primary auth-submit" disabled={busy} type="submit">
+              {busy ? 'Please wait…' : signUp ? 'Sign up' : 'Log in'} <ArrowRight size={17} aria-hidden="true" />
+            </button>
+          </form>
+          <p className="auth-switch">
+            {signUp ? 'Already have an account?' : 'Need an account?'}{' '}
+            <button type="button" className="text-button" disabled={busy} onClick={() => { setSignUp(!signUp); setError(''); }}>
+              {signUp ? 'Log in' : 'Sign up'}
+            </button>
+          </p>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function excerpt(content) {
+  const text = new DOMParser().parseFromString(content.replace(/<\/(?:p|h[23]|li|blockquote)>|<br(?: \/)?>/gi, ' '), 'text/html').body.textContent;
+  return text.trim() || 'Empty note';
+}
+
+const formatDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+
+function Avatar({ name }) {
+  return <span className="avatar" aria-hidden="true">{Array.from(name)[0]?.toUpperCase()}</span>;
+}
+
+function Profile({ user, onClose, onLogout, busy, error }) {
+  return (
+    <Modal className="profile-dialog" title="profile-title" onClose={onClose}>
+      <div className="dialog-header">
+        <h2 id="profile-title">Profile</h2>
+        <button className="icon-button" aria-label="Close profile" disabled={busy} onClick={onClose}><X size={20} aria-hidden="true" /></button>
+      </div>
+      <dl className="account-details">
+        <div><dt>Name</dt><dd>{user.name}</dd></div>
+        <div><dt>Email</dt><dd>{user.email}</dd></div>
+      </dl>
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="actions profile-actions">
+        <button className="button secondary logout" onClick={onLogout} disabled={busy}>
+          <LogOut size={16} aria-hidden="true" /> {busy ? 'Logging out…' : 'Log out'}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+function Dashboard({ user, onSignOut }) {
+  const [notes, setNotes] = useState(null);
+  const [listError, setListError] = useState('');
+  const [refresh, setRefresh] = useState(0);
+  const [editing, setEditing] = useState(null);
+  const [pendingDelete, setPendingDelete] = useState(null);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [dialogError, setDialogError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  function handleError(failure) {
+    if (failure.status === 401) onSignOut();
+    else setDialogError(failure.message);
+  }
+
+  function openDialog(setDialog, value) {
+    setDialogError('');
+    setDialog(value);
+  }
+
+  useEffect(() => {
+    let active = true;
+    api.listNotes().then(({ notes }) => {
+      if (active) setNotes(notes);
+    }).catch((failure) => {
+      if (!active) return;
+      if (failure.status === 401) onSignOut();
+      else setListError(failure.message);
+    });
+    return () => { active = false; };
+  }, [refresh, onSignOut]);
+
+  async function saveNote(fields) {
+    try {
+      const { note } = editing.id ? await api.updateNote(editing.id, fields) : await api.createNote(fields);
+      setNotes((current) => [note, ...current.filter((item) => item.id !== note.id)]);
+      setEditing(null);
+    } catch (failure) {
+      if (failure.status === 401) onSignOut();
+      throw failure;
+    }
+  }
+
+  async function deleteNote() {
+    setBusy(true);
+    setDialogError('');
+    try {
+      try {
+        await api.deleteNote(pendingDelete.id);
+      } catch (failure) {
+        if (failure.status !== 404) throw failure;
+      }
+      setNotes((current) => current.filter(({ id }) => id !== pendingDelete.id));
+      setPendingDelete(null);
+    } catch (failure) {
+      handleError(failure);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function logout() {
+    setBusy(true);
+    setDialogError('');
+    try {
+      await api.logout();
+      onSignOut();
+    } catch (failure) {
+      handleError(failure);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="workspace">
+      <aside className="sidebar">
+        <Brand />
+        <nav aria-label="Workspace">
+          <a href="#all-notes" aria-current="page" className="nav-current"><BookOpen size={18} aria-hidden="true" /> All notes</a>
+        </nav>
+        <div className="profile">
+          <button className="profile-button" aria-label="Open profile" aria-haspopup="dialog" onClick={() => openDialog(setProfileOpen, true)}>
+            <Avatar name={user.name} />
+            <span className="profile-copy"><strong>{user.name}</strong><small>Profile</small></span>
+            <ChevronRight className="profile-arrow" size={16} aria-hidden="true" />
+          </button>
+        </div>
+      </aside>
+      <main className="dashboard" id="all-notes">
+        <header className="dashboard-header">
+          <div>
+            <h1>All notes</h1>
+            {notes !== null && <p>{notes.length} {notes.length === 1 ? 'note' : 'notes'}</p>}
+          </div>
+          <button className="button primary" disabled={notes === null} onClick={() => setEditing({})}><Plus size={18} aria-hidden="true" /> New note</button>
+        </header>
+        {listError && <div className="error" role="alert">{listError}<button className="text-button" onClick={() => { setListError(''); setRefresh((value) => value + 1); }}>Retry</button></div>}
+        {!listError && notes === null && <output className="status">Loading your notes…</output>}
+        {notes?.length === 0 && (
+          <section className="empty">
+            <span className="empty-icon"><FileText size={27} strokeWidth={1.5} aria-hidden="true" /></span>
+            <h2>No notes yet</h2>
+            <p>Create a note to start your notebook.</p>
+            <button className="button primary" onClick={() => setEditing({})}><Plus size={17} aria-hidden="true" /> Create a note</button>
+          </section>
+        )}
+        {notes?.length > 0 && (
+          <ul className="note-grid" aria-label="Notes">
+            {notes.map((note) => (
+              <li key={note.id} className="note-card">
+                <button className="open-note" onClick={() => setEditing(note)}>
+                  <span className="note-top"><FileText size={19} aria-hidden="true" /><ArrowUpRight size={18} aria-hidden="true" /></span>
+                  <strong>{note.title}</strong>
+                  <span className="excerpt">{excerpt(note.content)}</span>
+                  <time dateTime={note.updatedAt}>{formatDate.format(new Date(note.updatedAt))}</time>
+                </button>
+                <button className="icon-button delete-note" aria-label={'Delete ' + note.title} onClick={() => openDialog(setPendingDelete, note)}><Trash2 size={17} aria-hidden="true" /></button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </main>
+      {editing && (
+        <Suspense fallback={<p className="editor-loading" role="status">Opening the editor…</p>}>
+          <NoteEditor note={editing} onCancel={() => setEditing(null)} onSave={saveNote} />
+        </Suspense>
+      )}
+      {pendingDelete && (
+        <Modal className="delete-dialog" title="delete-title" onClose={() => { if (!busy) setPendingDelete(null); }}>
+          <h2 id="delete-title">Delete this note?</h2>
+          <p>“{pendingDelete.title}” will be permanently deleted.</p>
+          {dialogError && <p className="error" role="alert">{dialogError}</p>}
+          <div className="actions">
+            <button className="button secondary" disabled={busy} onClick={() => setPendingDelete(null)}>Cancel</button>
+            <button className="button danger" disabled={busy} onClick={deleteNote}>{busy ? 'Deleting…' : 'Delete note'}</button>
+          </div>
+        </Modal>
+      )}
+      {profileOpen && <Profile user={user} busy={busy} error={dialogError} onClose={() => { if (!busy) setProfileOpen(false); }} onLogout={logout} />}
+    </div>
+  );
+}
+export function App() {
+  const [user, setUser] = useState(undefined);
+  const [error, setError] = useState('');
+  const [retry, setRetry] = useState(0);
+  const onSignOut = useCallback(() => setUser(null), []);
+
+  useEffect(() => {
+    let active = true;
+    api.me().then(({ user }) => {
+      if (active) setUser(user);
+    }).catch((failure) => {
+      if (!active) return;
+      if (failure.status === 401) setUser(null);
+      else setError(failure.message);
+    });
+    return () => { active = false; };
+  }, [retry]);
+
+  if (user === undefined) {
+    return (
+      <main className="loading">
+        <Brand />
+        {error ? <div className="error" role="alert">{error}<button className="text-button" onClick={() => { setError(''); setRetry((value) => value + 1); }}>Retry</button></div>
+          : <p role="status">Opening your notebook…</p>}
+      </main>
+    );
+  }
+  return user ? <Dashboard user={user} onSignOut={onSignOut} /> : <AuthScreen onAuthenticated={setUser} />;
+}

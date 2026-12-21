@@ -1,0 +1,77 @@
+import { randomUUID } from 'node:crypto';
+import { expect } from 'chai';
+import pino from 'pino';
+import request from 'supertest';
+import { createApp } from '../../server/app.js';
+import { createPool, createStore, migrate } from '../../server/store.js';
+import { hashToken } from '../../server/services.js';
+
+const headers = { 'X-Notes-Client': 'web' };
+
+describe('Real MySQL HTTP integration', function () {
+  this.timeout(15_000);
+  let pool;
+  let store;
+  let app;
+  const emails = [];
+
+  before(async () => {
+    if (!process.env.TEST_DATABASE_URL) throw new Error('Set TEST_DATABASE_URL to a dedicated MySQL test database.');
+    pool = createPool(process.env.TEST_DATABASE_URL);
+    await migrate(pool);
+    await migrate(pool);
+    store = createStore(pool);
+    app = createApp({ store, logger: pino({ level: 'silent' }) });
+  });
+
+  after(async () => {
+    if (!pool) return;
+    try {
+      for (const email of emails) await pool.execute('DELETE FROM users WHERE email = ?', [email]);
+    } finally {
+      await pool.end();
+    }
+  });
+
+  async function register() {
+    const agent = request.agent(app);
+    const email = randomUUID() + '@example.test';
+    emails.push(email);
+    const credentials = { name: 'MySQL Tester', email, password: 'correct horse battery' };
+    const response = await agent.post('/api/auth/signup').set(headers).send(credentials).expect(201);
+    return { agent, credentials, user: response.body.user, cookie: response.headers['set-cookie'][0].split(';')[0] };
+  }
+
+  it('persists rich text and private notes across clients and server recreation', async () => {
+    await request(app).get('/api/health').expect(200, { status: 'ok' });
+    const owner = await register();
+    const other = await register();
+    const original = { title: 'First', content: '<p><strong>Text</strong></p>' };
+    const created = (await owner.agent.post('/api/notes').set(headers).send(original).expect(201)).body.note;
+    expect(created).to.include(original);
+    expect(new Date(created.createdAt).getTime()).to.be.closeTo(Date.now(), 10_000);
+    const newApp = createApp({ store: createStore(pool), logger: pino({ level: 'silent' }) });
+    const path = '/api/notes/' + created.id;
+    await request(newApp).get(path).set('Cookie', owner.cookie).expect(200, { note: created });
+    await other.agent.get('/api/notes').expect(200, { notes: [] });
+    await other.agent.get(path).expect(404);
+    await other.agent.put(path).set(headers).send(original).expect(404);
+    await other.agent.delete(path).set(headers).expect(404);
+    const updated = { title: 'Updated', content: '<ol><li><p>Next</p></li></ol>' };
+    const saved = (await owner.agent.put(path).set(headers).send(updated).expect(200)).body.note;
+    expect(saved).to.include(updated);
+    await owner.agent.get('/api/notes').expect(200, { notes: [saved] });
+    await owner.agent.delete(path).set(headers).expect(204);
+    await owner.agent.get(path).expect(404);
+    await owner.agent.post('/api/auth/logout').set(headers).expect(204);
+    await request(newApp).get('/api/auth/me').set('Cookie', owner.cookie).expect(401);
+    await owner.agent.post('/api/auth/login').set(headers).send(owner.credentials).expect(200, { user: owner.user });
+  });
+
+  it('rejects expired sessions', async () => {
+    const { user } = await register();
+    const token = 'a'.repeat(64);
+    await store.createSession(hashToken(token), user.id, new Date(Date.now() - 10_000));
+    await request(app).get('/api/auth/me').set('Cookie', 'notes_app_session=' + token).expect(401);
+  });
+});

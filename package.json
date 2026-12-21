@@ -1,0 +1,55 @@
+{
+  "name": "notes-app",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev": "concurrently -k \"npm:dev:api\" \"npm:dev:web\"",
+    "dev:api": "node --env-file-if-exists=.env --watch server/index.js",
+    "dev:web": "vite",
+    "build": "vite build",
+    "start": "node --env-file-if-exists=.env server/index.js",
+    "test": "npm run test:backend && npm run test:frontend",
+    "test:backend": "c8 --reporter=text --reporter=lcov --reports-dir=coverage/backend mocha \"test/backend/*.test.js\"",
+    "test:frontend": "jest --ci --coverage",
+    "test:mysql": "mocha test/integration/mysql.test.js"
+  },
+  "dependencies": {
+    "@tiptap/pm": "^3.0.0",
+    "@tiptap/react": "^3.0.0",
+    "@tiptap/starter-kit": "^3.0.0",
+    "cookie-parser": "^1.4.7",
+    "express": "^5.1.0",
+    "express-rate-limit": "^8.0.0",
+    "helmet": "^8.0.0",
+    "lucide-react": "^0.468.0",
+    "mysql2": "^3.14.0",
+    "pino": "^10.0.0",
+    "pino-http": "^11.0.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "sanitize-html": "^2.17.0",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.27.0",
+    "@babel/preset-env": "^7.27.0",
+    "@babel/preset-react": "^7.27.0",
+    "@testing-library/jest-dom": "^6.6.0",
+    "@testing-library/react": "^16.3.0",
+    "@testing-library/user-event": "^14.6.0",
+    "@vitejs/plugin-react": "^5.1.0",
+    "babel-jest": "^30.0.0",
+    "c8": "^12.0.0",
+    "chai": "^6.0.0",
+    "concurrently": "^9.2.0",
+    "jest": "^30.0.0",
+    "jest-environment-jsdom": "^30.0.0",
+    "mocha": "^12.0.3",
+    "supertest": "^7.1.0",
+    "vite": "^7.3.0"
+  }
+}

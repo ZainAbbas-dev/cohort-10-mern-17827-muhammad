@@ -1,0 +1,74 @@
+import { readFile } from 'node:fs/promises';
+import mysql from 'mysql2/promise';
+
+export function createPool(databaseUrl) {
+  const url = new URL(databaseUrl);
+  if (url.protocol !== 'mysql:' || url.pathname.length < 2) {
+    throw new Error('DATABASE_URL must be a mysql URL with a database name');
+  }
+  const local = ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname);
+  const allowPublicKeyRetrieval = local || url.searchParams.get('allowPublicKeyRetrieval') === 'true';
+  const pool = mysql.createPool({ uri: databaseUrl, timezone: 'Z', connectionLimit: 10, allowPublicKeyRetrieval });
+  pool.on('connection', (connection) => {
+    void connection.query("SET SESSION time_zone = '+00:00'", (error) => {
+      if (error) connection.destroy();
+    });
+  });
+  return pool;
+}
+
+export async function migrate(pool) {
+  const schema = await readFile(new URL('./schema.sql', import.meta.url), 'utf8');
+  for (const statement of schema.split(';').map((part) => part.trim()).filter(Boolean)) {
+    await pool.query(statement);
+  }
+}
+
+export function createStore(pool) {
+  async function rows(sql, params) {
+    const [result] = await pool.execute(sql, params);
+    return result;
+  }
+
+  async function one(sql, params) {
+    return (await rows(sql, params))[0] ?? null;
+  }
+
+  return {
+    health: () => rows('SELECT 1'),
+    async createUser(name, email, passwordHash) {
+      const result = await rows('INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)', [name, email, passwordHash]);
+      return { id: result.insertId, name, email };
+    },
+    findCredentials: (email) => one('SELECT id, name, email, password_hash AS passwordHash FROM users WHERE email = ?', [email]),
+    async createSession(tokenHash, userId, expiresAt) {
+      await rows('DELETE FROM sessions WHERE expires_at <= UTC_TIMESTAMP(3)');
+      await rows('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)', [tokenHash, userId, expiresAt]);
+    },
+    findSession: (tokenHash) => one(
+      'SELECT u.id, u.name, u.email FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > UTC_TIMESTAMP(3)',
+      [tokenHash],
+    ),
+    deleteSession: (tokenHash) => rows('DELETE FROM sessions WHERE token_hash = ?', [tokenHash]),
+    listNotes: (userId) => rows(
+      'SELECT id, title, content, created_at AS createdAt, updated_at AS updatedAt FROM notes WHERE user_id = ? ORDER BY updated_at DESC, id DESC',
+      [userId],
+    ),
+    getNote: (userId, id) => one(
+      'SELECT id, title, content, created_at AS createdAt, updated_at AS updatedAt FROM notes WHERE user_id = ? AND id = ?',
+      [userId, id],
+    ),
+    async createNote(userId, { title, content }) {
+      const result = await rows('INSERT INTO notes (user_id, title, content) VALUES (?, ?, ?)', [userId, title, content]);
+      return this.getNote(userId, result.insertId);
+    },
+    async updateNote(userId, id, { title, content }) {
+      await rows('UPDATE notes SET title = ?, content = ?, updated_at = CURRENT_TIMESTAMP(3) WHERE user_id = ? AND id = ?', [title, content, userId, id]);
+      return this.getNote(userId, id);
+    },
+    async deleteNote(userId, id) {
+      const result = await rows('DELETE FROM notes WHERE user_id = ? AND id = ?', [userId, id]);
+      return result.affectedRows > 0;
+    },
+  };
+}
