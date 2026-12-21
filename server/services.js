@@ -15,6 +15,7 @@ const credentialsSchema = z.object({
 export const resetRequestSchema = z.object({ email: emailField });
 const passwordResetSchema = z.object({ token: z.string().regex(/^[a-f0-9]{64}$/, 'This reset link is invalid.'), password: passwordField });
 const signUpSchema = credentialsSchema.extend({ name: z.string().trim().min(1, 'Enter your name.').max(80) });
+const profileSchema = signUpSchema.pick({ name: true, email: true }).extend({ currentPassword: z.string().max(128).optional() });
 const noteSchema = z.object({
   title: z.string().trim().min(1, 'Enter a note title.').max(120),
   content: z.string().max(100000, 'This note is too long.'),
@@ -73,7 +74,7 @@ export function createAuthService(store) {
       if (!user) return;
       const token = randomBytes(32).toString('hex');
       const expiresAt = new Date(Date.now() + resetLifetimeMinutes * 60 * 1000);
-      if (await store.savePasswordReset(user.id, hashToken(token), expiresAt)) {
+      if (await store.savePasswordReset(user.id, user.email, hashToken(token), expiresAt)) {
         await sendPasswordReset(user.email, token);
       }
     },
@@ -81,6 +82,26 @@ export function createAuthService(store) {
       const { token, password } = passwordResetSchema.parse(body);
       const updated = await store.applyPasswordReset(hashToken(token), await hashPassword(password));
       if (!updated) throw new HttpError(400, 'This reset link is invalid, expired, or already used. Request a new one.');
+    },
+    async updateProfile(user, body) {
+      const { name, email, currentPassword } = profileSchema.parse(body);
+      let verifiedPasswordHash;
+      if (email !== user.email) {
+        if (!currentPassword) throw new HttpError(400, 'Enter your current password to change your email.');
+        const credentials = await store.findCredentials(user.email);
+        if (credentials?.id !== user.id || !await verifyPassword(currentPassword, credentials.passwordHash)) {
+          throw new HttpError(400, 'Your current password is incorrect.');
+        }
+        verifiedPasswordHash = credentials.passwordHash;
+      }
+      try {
+        const updated = await store.updateProfile(user, { name, email }, verifiedPasswordHash);
+        if (!updated) throw new HttpError(409, 'Your account changed. Refresh the page and try again.');
+        return updated;
+      } catch (error) {
+        if (error.code === 'ER_DUP_ENTRY') throw new HttpError(409, 'An account already uses that email.');
+        throw error;
+      }
     },
     findSession: (token) => store.findSession(hashToken(token)),
     endSession: (token) => store.deleteSession(hashToken(token)),

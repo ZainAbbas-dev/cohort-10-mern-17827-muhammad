@@ -67,6 +67,46 @@ test('shows a rejected login and keeps the user on the sign-in form', async () =
   expect(screen.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
 });
 
+test('edits profile details, requests a password for email changes, and keeps an unsuccessful draft', async () => {
+  const renamed = { ...profile, name: 'Ada Lovelace' };
+  const updated = { ...renamed, email: 'ada.new@example.test' };
+  fetch.mockResolvedValueOnce(response(200, { user: profile }))
+    .mockResolvedValueOnce(response(200, { notes: [] }))
+    .mockResolvedValueOnce(response(200, { user: renamed }))
+    .mockResolvedValueOnce(response(400, { error: 'Your current password is incorrect.' }))
+    .mockResolvedValueOnce(response(200, { user: updated }));
+  const user = userEvent.setup({ delay: null });
+  render(<App />);
+  await user.click(await screen.findByRole('button', { name: 'Open profile' }));
+  await user.click(screen.getByRole('button', { name: 'Edit profile' }));
+  await user.clear(screen.getByLabelText('Name', { exact: true }));
+  await user.type(screen.getByLabelText('Name', { exact: true }), renamed.name);
+  expect(screen.queryByLabelText('Current password')).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Save changes' }));
+  expect(await screen.findByText('Profile updated.')).toBeVisible();
+  expect(fetch).toHaveBeenCalledWith('/api/auth/me', expect.objectContaining({
+    method: 'PATCH', body: JSON.stringify({ name: renamed.name, email: profile.email }),
+  }));
+
+  await user.click(screen.getByRole('button', { name: 'Edit profile' }));
+  await user.clear(screen.getByLabelText('Email', { exact: true }));
+  await user.type(screen.getByLabelText('Email', { exact: true }), updated.email);
+  const password = screen.getByLabelText('Current password');
+  expect(password).toBeRequired();
+  await user.type(password, 'wrong password');
+  await user.click(screen.getByRole('button', { name: 'Save changes' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Your current password is incorrect.');
+  expect(screen.getByLabelText('Email', { exact: true })).toHaveValue(updated.email);
+  await user.clear(password);
+  await user.type(password, 'correct horse');
+  await user.click(screen.getByRole('button', { name: 'Save changes' }));
+  expect(await screen.findByText(updated.email)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Open profile' })).toHaveTextContent(renamed.name);
+  expect(fetch).toHaveBeenCalledWith('/api/auth/me', expect.objectContaining({
+    method: 'PATCH', body: JSON.stringify({ name: renamed.name, email: updated.email, currentPassword: 'correct horse' }),
+  }));
+});
+
 test('requests a password reset from the login screen', async () => {
   const message = 'If an account exists for that email, a reset link will be sent.';
   fetch.mockResolvedValueOnce(response(401, {})).mockResolvedValueOnce(response(202, { message }));

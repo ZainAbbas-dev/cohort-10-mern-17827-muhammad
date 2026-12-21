@@ -1,6 +1,6 @@
 # Notes App
 
-Notes App is a private notebook built with React, Node.js, and MySQL. Sign up, log in, create or edit a formatted note, and delete it from your dashboard. Open Profile from the dashboard to view your name and email or log out.
+Notes App is a private notebook built with React, Node.js, and MySQL. Sign up, log in, create or edit a formatted note, and delete it from your dashboard. Open Profile to view or edit your name and email or log out. Changing your email requires your current password and invalidates links sent to the old email.
 
 ## Stack
 
@@ -51,6 +51,7 @@ JSON mutation requests include the `X-Notes-Client: web` header. Authentication 
 | POST | `/api/auth/forgot-password` | Request a reset link by email. The response is the same for registered and unregistered addresses. |
 | POST | `/api/auth/reset-password` | Set a new password using a valid reset token and sign out existing sessions. |
 | GET | `/api/auth/me` | Return the signed-in profile |
+| PATCH | `/api/auth/me` | Update the signed-in user's name and email. Supply `currentPassword` when changing email. |
 | POST | `/api/auth/logout` | End the current session |
 | GET | `/api/notes` | List the current user's notes |
 | POST | `/api/notes` | Create a note using `title` and HTML `content` |

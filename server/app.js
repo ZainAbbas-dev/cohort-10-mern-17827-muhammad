@@ -107,6 +107,11 @@ export function createApp({ store, logger = pino(), production = false, trustPro
     res.sendStatus(204);
   });
   app.get('/api/auth/me', requireUser, (req, res) => res.json({ user: req.user }));
+  app.patch('/api/auth/me', authLimit, requireUser, async (req, res) => {
+    const user = await auth.updateProfile(req.user, req.body);
+    req.log.info({ event: 'user.profile_update', userId: user.id }, 'Profile updated');
+    res.json({ user });
+  });
   app.post('/api/auth/logout', requireUser, async (req, res) => {
     await auth.endSession(req.cookies[cookieName]);
     res.clearCookie(cookieName, cookie);

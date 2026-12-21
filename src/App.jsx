@@ -1,5 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
-import { ArrowRight, ArrowUpRight, BookOpen, ChevronRight, FileText, LogOut, NotebookPen, Plus, Trash2, X } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowRight, ArrowUpRight, BookOpen, ChevronRight, FileText, LogOut, NotebookPen, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { api } from './api';
 import { Modal } from './Modal';
 
@@ -151,28 +151,95 @@ function Avatar({ name }) {
   return <span className="avatar" aria-hidden="true">{Array.from(name)[0]?.toUpperCase()}</span>;
 }
 
-function Profile({ user, onClose, onLogout, busy, error }) {
+function Profile({ user, onClose, onLogout, onProfileUpdated, onSignOut, busy, error }) {
+  const [editing, setEditing] = useState(false);
+  const [email, setEmail] = useState(user.email);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const [saved, setSaved] = useState(false);
+  const nameInput = useRef(null);
+  const editButton = useRef(null);
+  const changingEmail = email.trim().toLowerCase() !== user.email;
+  const locked = busy || saving;
+
+  useEffect(() => {
+    const target = editing ? nameInput : editButton;
+    target.current?.focus({ preventScroll: true });
+  }, [editing]);
+
+  function editProfile() {
+    setEmail(user.email);
+    setSaveError('');
+    setSaved(false);
+    setEditing(true);
+  }
+
+  async function saveProfile(event) {
+    event.preventDefault();
+    const fields = Object.fromEntries(new FormData(event.currentTarget));
+    setSaveError('');
+    setSaving(true);
+    try {
+      const { user: updated } = await api.updateProfile(fields);
+      onProfileUpdated(updated);
+      setEditing(false);
+      setSaved(true);
+    } catch (error_) {
+      if (error_.status === 401) onSignOut();
+      else setSaveError(error_.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function closeProfile() {
+    if (!locked) onClose();
+  }
+
   return (
-    <Modal className="profile-dialog" title="profile-title" onClose={onClose}>
+    <Modal className="profile-dialog" title="profile-title" onClose={closeProfile}>
       <div className="dialog-header">
-        <h2 id="profile-title">Profile</h2>
-        <button className="icon-button" aria-label="Close profile" disabled={busy} onClick={onClose}><X size={20} aria-hidden="true" /></button>
+        <h2 id="profile-title">{editing ? 'Edit profile' : 'Profile'}</h2>
+        <button className="icon-button" aria-label="Close profile" disabled={locked} onClick={closeProfile}><X size={20} aria-hidden="true" /></button>
       </div>
-      <dl className="account-details">
-        <div><dt>Name</dt><dd>{user.name}</dd></div>
-        <div><dt>Email</dt><dd>{user.email}</dd></div>
-      </dl>
-      {error && <p className="error" role="alert">{error}</p>}
-      <div className="actions profile-actions">
-        <button className="button secondary logout" onClick={onLogout} disabled={busy}>
-          <LogOut size={16} aria-hidden="true" /> {busy ? 'Logging out…' : 'Log out'}
-        </button>
-      </div>
+      {editing ? (
+        <form className="profile-form" onSubmit={saveProfile}>
+          <label>Name<input ref={nameInput} name="name" defaultValue={user.name} required maxLength={80} autoComplete="name" disabled={saving} /></label>
+          <label>Email<input name="email" type="email" value={email} required maxLength={254} autoComplete="email" disabled={saving} onChange={(event) => setEmail(event.target.value)} /></label>
+          {changingEmail && (
+            <div className="profile-field">
+              <label htmlFor="profile-current-password">Current password</label>
+              <input id="profile-current-password" name="currentPassword" type="password" required maxLength={128} autoComplete="current-password" disabled={saving} aria-describedby="email-change-help" />
+              <small id="email-change-help">You will use the new email next time you log in.</small>
+            </div>
+          )}
+          {saveError && <p className="error" role="alert">{saveError}</p>}
+          <div className="actions">
+            <button type="button" className="button secondary" disabled={saving} onClick={() => setEditing(false)}>Cancel</button>
+            <button type="submit" className="button primary" disabled={saving}>{saving ? 'Saving…' : 'Save changes'}</button>
+          </div>
+        </form>
+      ) : (
+        <>
+          <dl className="account-details">
+            <div><dt>Name</dt><dd>{user.name}</dd></div>
+            <div><dt>Email</dt><dd>{user.email}</dd></div>
+          </dl>
+          {saved && <output className="profile-notice">Profile updated.</output>}
+          {error && <p className="error" role="alert">{error}</p>}
+          <div className="actions profile-actions">
+            <button className="button secondary logout" onClick={onLogout} disabled={busy}>
+              <LogOut size={16} aria-hidden="true" /> {busy ? 'Logging out…' : 'Log out'}
+            </button>
+            <button ref={editButton} className="button primary" onClick={editProfile} disabled={busy}><Pencil size={16} aria-hidden="true" /> Edit profile</button>
+          </div>
+        </>
+      )}
     </Modal>
   );
 }
 
-function Dashboard({ user, onSignOut }) {
+function Dashboard({ user, onSignOut, onProfileUpdated }) {
   const [notes, setNotes] = useState(null);
   const [listError, setListError] = useState('');
   const [refresh, setRefresh] = useState(0);
@@ -311,7 +378,10 @@ function Dashboard({ user, onSignOut }) {
           </div>
         </Modal>
       )}
-      {profileOpen && <Profile user={user} busy={busy} error={dialogError} onClose={() => { if (!busy) setProfileOpen(false); }} onLogout={logout} />}
+      {profileOpen && (
+        <Profile user={user} busy={busy} error={dialogError} onClose={() => setProfileOpen(false)}
+          onLogout={logout} onProfileUpdated={onProfileUpdated} onSignOut={onSignOut} />
+      )}
     </div>
   );
 }
@@ -368,5 +438,5 @@ export function App() {
       </main>
     );
   }
-  return user ? <Dashboard user={user} onSignOut={onSignOut} /> : <AuthScreen notice={notice} onAuthenticated={(account) => { setNotice(''); setUser(account); }} />;
+  return user ? <Dashboard user={user} onSignOut={onSignOut} onProfileUpdated={setUser} /> : <AuthScreen notice={notice} onAuthenticated={(account) => { setNotice(''); setUser(account); }} />;
 }

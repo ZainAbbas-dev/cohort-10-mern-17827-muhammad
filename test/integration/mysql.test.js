@@ -109,11 +109,43 @@ describe('Real MySQL HTTP integration', function () {
   });
 
   it('rejects expired reset tokens', async () => {
-    const { user } = await register();
+    const { user, credentials } = await register();
     const token = 'b'.repeat(64);
-    expect(await store.savePasswordReset(user.id, hashToken(token), new Date(Date.now() - 30_000))).to.equal(true);
-    expect(await store.savePasswordReset(user.id, hashToken('c'.repeat(64)), new Date(Date.now() + 60_000))).to.equal(false);
+    expect(await store.savePasswordReset(user.id, credentials.email, hashToken(token), new Date(Date.now() - 30_000))).to.equal(true);
+    expect(await store.savePasswordReset(user.id, credentials.email, hashToken('c'.repeat(64)), new Date(Date.now() + 60_000))).to.equal(false);
     await request(app).post('/api/auth/reset-password').set(headers)
       .send({ token, password: 'a new password' }).expect(400);
+  });
+
+  it('edits only the authenticated profile and invalidates reset links sent to a previous email', async () => {
+    const owner = await register();
+    const other = await register();
+    const { email: previousEmail, password } = owner.credentials;
+    const email = randomUUID() + '@example.test';
+    emails.push(email);
+    const endpoint = '/api/auth/me';
+    const fields = { name: 'Updated Profile', email };
+    const profile = { id: owner.user.id, ...fields };
+    const note = (await owner.agent.post('/api/notes').set(headers).send({ title: 'Keep this note', content: '<p>Private</p>' }).expect(201)).body.note;
+
+    await request(app).patch(endpoint).set(headers).send(fields).expect(401);
+    await owner.agent.patch(endpoint).set(headers).send({ ...fields, email: previousEmail })
+      .expect(200, { user: { ...profile, email: previousEmail } });
+    await owner.agent.patch(endpoint).set(headers).send(fields).expect(400);
+    await owner.agent.patch(endpoint).set(headers).send({ ...fields, currentPassword: 'incorrect' }).expect(400);
+    await owner.agent.patch(endpoint).set(headers).send({ ...fields, email: other.credentials.email, currentPassword: password }).expect(409);
+    await owner.agent.get(endpoint).expect(200, { user: { ...profile, email: previousEmail } });
+
+    const token = 'd'.repeat(64);
+    expect(await store.savePasswordReset(owner.user.id, previousEmail, hashToken(token), new Date(Date.now() + 60_000))).to.equal(true);
+    await owner.agent.patch(endpoint).set(headers).send({ ...fields, email: email.toUpperCase(), currentPassword: password })
+      .expect(200, { user: profile });
+    await owner.agent.get(endpoint).expect(200, { user: profile });
+    await owner.agent.get('/api/notes').expect(200, { notes: [note] });
+    await other.agent.get(endpoint).expect(200, { user: other.user });
+    expect(await store.savePasswordReset(owner.user.id, previousEmail, hashToken('e'.repeat(64)), new Date(Date.now() + 60_000))).to.equal(false);
+    await request(app).post('/api/auth/reset-password').set(headers).send({ token, password: 'another password' }).expect(400);
+    await request(app).post('/api/auth/login').set(headers).send({ email: previousEmail, password }).expect(401);
+    await request(app).post('/api/auth/login').set(headers).send({ email, password }).expect(200, { user: profile });
   });
 });

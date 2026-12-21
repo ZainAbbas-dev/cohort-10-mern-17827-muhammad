@@ -29,6 +29,7 @@ async function send(path, method = 'GET', body) {
 
 export const api = {
   me: () => send('/auth/me'),
+  updateProfile: (fields) => send('/auth/me', 'PATCH', fields),
   signUp: (fields) => send('/auth/signup', 'POST', fields),
   login: (fields) => send('/auth/login', 'POST', fields),
   forgotPassword: (email) => send('/auth/forgot-password', 'POST', { email }),

@@ -25,7 +25,7 @@ export async function migrate(pool) {
 }
 
 async function lockUser(connection, userId) {
-  const [users] = await connection.execute('SELECT password_hash AS passwordHash FROM users WHERE id = ? FOR UPDATE', [userId]);
+  const [users] = await connection.execute('SELECT email, password_hash AS passwordHash FROM users WHERE id = ? FOR UPDATE', [userId]);
   return users[0] ?? null;
 }
 
@@ -74,9 +74,9 @@ export function createStore(pool) {
         return true;
       });
     },
-    savePasswordReset(userId, tokenHash, expiresAt) {
+    savePasswordReset(userId, email, tokenHash, expiresAt) {
       return transaction(async (connection) => {
-        if (!await lockUser(connection, userId)) return false;
+        if ((await lockUser(connection, userId))?.email !== email) return false;
         const [recent] = await connection.execute(
           'SELECT user_id FROM password_resets WHERE user_id = ? AND requested_at > UTC_TIMESTAMP(3) - INTERVAL 1 MINUTE',
           [userId],
@@ -99,6 +99,19 @@ export function createStore(pool) {
         await connection.execute('UPDATE users SET password_hash = ? WHERE id = ?', [passwordHash, reset.userId]);
         await connection.execute('DELETE FROM sessions WHERE user_id = ?', [reset.userId]);
         return true;
+      });
+    },
+    updateProfile(user, { name, email }, verifiedPasswordHash) {
+      return transaction(async (connection) => {
+        const current = await lockUser(connection, user.id);
+        if (!current || current.email !== user.email) return null;
+        const changedEmail = current.email !== email;
+        if (changedEmail && current.passwordHash !== verifiedPasswordHash) return null;
+        await connection.execute('UPDATE users SET name = ?, email = ? WHERE id = ?', [name, email, user.id]);
+        if (changedEmail) {
+          await connection.execute('DELETE FROM password_resets WHERE user_id = ?', [user.id]);
+        }
+        return { id: user.id, name, email };
       });
     },
     findSession: (tokenHash) => one(
